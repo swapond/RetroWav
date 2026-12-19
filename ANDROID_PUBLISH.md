@@ -1,43 +1,35 @@
-# Publishing RETRO.WAVE to Google Play (Android)
+# Publishing RETRO.WAVE to Android / Google Play
 
-RETRO.WAVE is fully configured as an offline-capable Progressive Web App (PWA) with Android launcher icons (`192×192`, `512×512`, and safe-zone `maskable` icon), standalone display mode, launcher shortcuts, and ready-to-use packaging configs.
+The complete native Capacitor Android project is already generated inside `/android` with:
+- Package ID: `app.retrowave.player`
+- App Name: `RETRO.WAVE`
+- Pre-branded Walkman cassette adaptive launcher icons (`mdpi` through `xxxhdpi`)
+- Dark charcoal `#171817` status bar, navigation bar, and launch splash theme
+- Pre-synced production web bundle inside `android/app/src/main/assets/public/`
+- Automated cloud APK builder at `.github/workflows/build-apk.yml`
 
-Because signed `.aab` / `.apk` compilation requires Android Studio / Gradle locally, choose either publishing path below:
+## Fast Option 1 — Build APK Automatically on GitHub (No Android Studio Needed)
+1. Push or sync this project to a GitHub repository.
+2. Open the repository's **Actions** tab and run **Build Android APK**.
+3. Download the `RETRO.WAVE-debug-apk` artifact (`app-debug.apk`) and install it on any Android phone.
 
-## Option 1 — Native Android Shell with Capacitor (Recommended for Offline Play Store Release)
-
-1. Export/clone this project locally and build the web bundle:
+## Option 2 — Build Signed Release `.apk` / `.aab` in Android Studio
+1. Open this folder locally, install dependencies, and rebuild/sync if you changed code:
    ```bash
    npm install
-   npm run build
+   npm run build:android
    ```
-2. Install Capacitor Android tooling (uses the included `capacitor.config.ts`):
-   ```bash
-   npm install @capacitor/core @capacitor/cli @capacitor/android
-   npx cap add android
-   npx cap sync android
-   ```
-3. Open the generated native project in Android Studio:
+2. Open the native project in Android Studio:
    ```bash
    npx cap open android
    ```
-4. In Android Studio:
-   - Confirm package ID (`app.retrowave.player`), version code, and app name (`RETRO.WAVE`).
-   - Use **Build → Generate Signed Bundle / APK → Android App Bundle (`.aab`)**.
-   - Upload the signed `.aab` to the **Google Play Console** (Internal Testing → Production).
+3. In Android Studio choose **Build → Generate Signed Bundle / APK** to export your signed `.aab` (for Google Play Console) or `.apk` (for direct sideloading).
 
-## Option 2 — Trusted Web Activity (TWA) via Bubblewrap (Fastest Web-Backed Release)
-
-1. Deploy/publish this web app over HTTPS (e.g., via AI Studio Publish or Cloud Run).
-2. Install Bubblewrap CLI and initialize from your live manifest URL:
-   ```bash
-   npm install -g @bubblewrap/cli
-   bubblewrap init --manifest https://YOUR_LIVE_DOMAIN/manifest.webmanifest
-   bubblewrap build
-   ```
-3. Copy your SHA-256 signing fingerprint into `public/.well-known/assetlinks.json`, redeploy so `/.well-known/assetlinks.json` is served publicly, and upload the generated `.aab` to Google Play Console.
-
-## Before Play Store Submission Checklist
-- Upload the generated `512×512` icon (`/public/pwa-512x512.png`) and feature graphic (`1024×500`).
-- Provide a public Privacy Policy URL noting that all music files remain strictly on-device in IndexedDB with zero server uploads.
-- Test audio import, background/lock-screen Media Session controls, and all 7 retro presets on a physical Android device.
+## Option 3 — Trusted Web Activity (Bubblewrap)
+If you prefer a Play Store wrapper pointing to your hosted HTTPS deployment:
+```bash
+npm install -g @bubblewrap/cli
+bubblewrap init --manifest https://YOUR_LIVE_DOMAIN/manifest.webmanifest
+bubblewrap build
+```
+Then replace the SHA-256 fingerprint in `public/.well-known/assetlinks.json` and redeploy.

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">RETRO.WAVE</string>
+    <string name="title_activity_main">RETRO.WAVE</string>
+    <string name="package_name">app.retrowave.player</string>
+    <string name="custom_url_scheme">app.retrowave.player</string>
+</resources>
