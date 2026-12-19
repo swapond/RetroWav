@@ -1,0 +1,429 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Barlow Condensed", "Arial Narrow", sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+/* ============================================================
+   Hardware Themes (Walkman Classic, Silver Hi-Fi, 80s Neon, Vintage Cream)
+   ============================================================ */
+
+:root,
+[data-theme="walkman"] {
+  --rw-canvas: #171817;
+  --rw-chassis: #292a27;
+  --rw-chassis-elevated: #31332f;
+  --rw-panel: #1f201d;
+  --rw-well: #121311;
+  --rw-metal: #a9a79e;
+  --rw-metal-dark: #6e6c64;
+  --rw-border: rgba(232, 221, 195, 0.14);
+  --rw-border-strong: rgba(232, 221, 195, 0.28);
+  --rw-ink: #e8ddc3;
+  --rw-ink-muted: #a69f8f;
+  --rw-ink-dim: #757065;
+  --rw-accent: #ff9d38;
+  --rw-accent-glow: rgba(255, 157, 56, 0.35);
+  --rw-accent-ink: #171817;
+  --rw-danger: #e2533d;
+  --rw-lcd-bg: #8f9e78;
+  --rw-lcd-bg-deep: #788862;
+  --rw-lcd-ink: #1d2417;
+  --rw-lcd-muted: #39442e;
+  --rw-vu-bg: #efe3c2;
+  --rw-vu-ink: #2a241b;
+  --rw-vu-red: #b83224;
+  --rw-vu-needle: #b83224;
+  --rw-led-off: #30312d;
+  --rw-led-low: #6ea85d;
+  --rw-led-mid: #e6a937;
+  --rw-led-high: #e2533d;
+  --rw-cassette-shell: #222320;
+  --rw-cassette-stripe: #ff9d38;
+  --rw-cassette-label: #e8ddc3;
+  --rw-cassette-ink: #1f1e1a;
+  --rw-knob-top: #3c3d38;
+  --rw-knob-ring: #a9a79e;
+  --rw-key-bg: #343531;
+  --rw-key-top: #43443f;
+  --rw-key-shadow: #0d0e0c;
+  --rw-shadow-chassis: 0 24px 55px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --rw-metal-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 40%, rgba(0, 0, 0, 0.14) 100%);
+  --rw-grain-opacity: 0.045;
+  color-scheme: dark;
+}
+
+[data-theme="silver"] {
+  --rw-canvas: #c9c8c2;
+  --rw-chassis: #dad9d2;
+  --rw-chassis-elevated: #e3e2dc;
+  --rw-panel: #c6c5be;
+  --rw-well: #20221f;
+  --rw-metal: #72746e;
+  --rw-metal-dark: #4c4e48;
+  --rw-border: rgba(31, 34, 29, 0.18);
+  --rw-border-strong: rgba(31, 34, 29, 0.34);
+  --rw-ink: #1f221d;
+  --rw-ink-muted: #4b4f47;
+  --rw-ink-dim: #666a62;
+  --rw-accent: #c9621a;
+  --rw-accent-glow: rgba(201, 98, 26, 0.25);
+  --rw-accent-ink: #ffffff;
+  --rw-danger: #b52d20;
+  --rw-lcd-bg: #a5b98d;
+  --rw-lcd-bg-deep: #8ea376;
+  --rw-lcd-ink: #192414;
+  --rw-lcd-muted: #394830;
+  --rw-vu-bg: #f3ede0;
+  --rw-vu-ink: #22231f;
+  --rw-vu-red: #b52d20;
+  --rw-vu-needle: #b52d20;
+  --rw-led-off: #b3b2ab;
+  --rw-led-low: #3a7f45;
+  --rw-led-mid: #c48418;
+  --rw-led-high: #b52d20;
+  --rw-cassette-shell: #2c2f2c;
+  --rw-cassette-stripe: #537a5a;
+  --rw-cassette-label: #f4efe4;
+  --rw-cassette-ink: #1d201c;
+  --rw-knob-top: #d6d5ce;
+  --rw-knob-ring: #7c7e78;
+  --rw-key-bg: #cfcec7;
+  --rw-key-top: #e8e7e1;
+  --rw-key-shadow: #7a7a73;
+  --rw-shadow-chassis: 0 22px 48px rgba(32, 34, 29, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  --rw-metal-sheen: repeating-linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0px,
+    rgba(255, 255, 255, 0.02) 1px,
+    rgba(0, 0, 0, 0.02) 2px
+  );
+  --rw-grain-opacity: 0.03;
+  color-scheme: light;
+}
+
+[data-theme="neon"] {
+  --rw-canvas: #0f1014;
+  --rw-chassis: #181a20;
+  --rw-chassis-elevated: #21242c;
+  --rw-panel: #12141a;
+  --rw-well: #090a0d;
+  --rw-metal: #8f96a3;
+  --rw-metal-dark: #4f5561;
+  --rw-border: rgba(255, 168, 76, 0.18);
+  --rw-border-strong: rgba(88, 224, 212, 0.34);
+  --rw-ink: #f0e8d8;
+  --rw-ink-muted: #9ba3b0;
+  --rw-ink-dim: #656d7b;
+  --rw-accent: #ff8e3c;
+  --rw-accent-glow: rgba(255, 142, 60, 0.42);
+  --rw-accent-ink: #111216;
+  --rw-danger: #f04b69;
+  --rw-lcd-bg: #162a2c;
+  --rw-lcd-bg-deep: #0e1e20;
+  --rw-lcd-ink: #64e8dc;
+  --rw-lcd-muted: #3ea39b;
+  --rw-vu-bg: #161820;
+  --rw-vu-ink: #e8e0cf;
+  --rw-vu-red: #f04b69;
+  --rw-vu-needle: #ff8e3c;
+  --rw-led-off: #222631;
+  --rw-led-low: #44d9cb;
+  --rw-led-mid: #ff9d38;
+  --rw-led-high: #f04b69;
+  --rw-cassette-shell: #17181f;
+  --rw-cassette-stripe: #44d9cb;
+  --rw-cassette-label: #f0e8d8;
+  --rw-cassette-ink: #17181f;
+  --rw-knob-top: #262a34;
+  --rw-knob-ring: #6f7787;
+  --rw-key-bg: #232630;
+  --rw-key-top: #303442;
+  --rw-key-shadow: #07080a;
+  --rw-shadow-chassis: 0 26px 64px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --rw-metal-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.25) 100%);
+  --rw-grain-opacity: 0.04;
+  color-scheme: dark;
+}
+
+[data-theme="cream"] {
+  --rw-canvas: #dfd3ba;
+  --rw-chassis: #e8ddc3;
+  --rw-chassis-elevated: #f1e8d3;
+  --rw-panel: #d7c9ab;
+  --rw-well: #34281f;
+  --rw-metal: #7b634b;
+  --rw-metal-dark: #4f3d2c;
+  --rw-border: rgba(62, 47, 36, 0.2);
+  --rw-border-strong: rgba(62, 47, 36, 0.38);
+  --rw-ink: #34251a;
+  --rw-ink-muted: #65503e;
+  --rw-ink-dim: #7f6853;
+  --rw-accent: #b85322;
+  --rw-accent-glow: rgba(184, 83, 34, 0.28);
+  --rw-accent-ink: #fbf4e4;
+  --rw-danger: #a62c1e;
+  --rw-lcd-bg: #b8c296;
+  --rw-lcd-bg-deep: #9fa97e;
+  --rw-lcd-ink: #292c18;
+  --rw-lcd-muted: #4b5030;
+  --rw-vu-bg: #f6eedb;
+  --rw-vu-ink: #34251a;
+  --rw-vu-red: #a62c1e;
+  --rw-vu-needle: #a62c1e;
+  --rw-led-off: #c8b99c;
+  --rw-led-low: #4b7d42;
+  --rw-led-mid: #c47a1f;
+  --rw-led-high: #a62c1e;
+  --rw-cassette-shell: #3c2e23;
+  --rw-cassette-stripe: #c46d34;
+  --rw-cassette-label: #f4ead2;
+  --rw-cassette-ink: #34251a;
+  --rw-knob-top: #dfd0b4;
+  --rw-knob-ring: #7b634b;
+  --rw-key-bg: #d9cbb0;
+  --rw-key-top: #f2ead7;
+  --rw-key-shadow: #85725b;
+  --rw-shadow-chassis: 0 22px 46px rgba(52, 37, 26, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --rw-metal-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0) 50%, rgba(62, 47, 36, 0.08) 100%);
+  --rw-grain-opacity: 0.038;
+  color-scheme: light;
+}
+
+/* ============================================================
+   Base Document Styles
+   ============================================================ */
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: var(--rw-canvas);
+  color: var(--rw-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  position: relative;
+  overflow-x: hidden;
+  transition: background-color 200ms cubic-bezier(0.16, 1, 0.3, 1), color 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Subtle analog film grain overlay */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  opacity: var(--rw-grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+}
+
+/* Hardware Chassis & Surfaces */
+.rw-chassis {
+  background-color: var(--rw-chassis);
+  background-image: var(--rw-metal-sheen);
+  border: 1px solid var(--rw-border-strong);
+  box-shadow: var(--rw-shadow-chassis);
+}
+
+.rw-panel {
+  background-color: var(--rw-panel);
+  border: 1px solid var(--rw-border);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+
+.rw-lcd {
+  background: linear-gradient(180deg, var(--rw-lcd-bg) 0%, var(--rw-lcd-bg-deep) 100%);
+  color: var(--rw-lcd-ink);
+  border: 1px solid rgba(0, 0, 0, 0.48);
+  box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.32), 0 1px 0 rgba(255, 255, 255, 0.08);
+  font-family: var(--font-mono);
+  position: relative;
+}
+
+.rw-lcd::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(0, 0, 0, 0.04) 0px,
+    rgba(0, 0, 0, 0.04) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  border-radius: inherit;
+}
+
+/* Mechanical Piano-Key Transport Buttons */
+.rw-key {
+  background: linear-gradient(180deg, var(--rw-key-top) 0%, var(--rw-key-bg) 100%);
+  color: var(--rw-ink);
+  border: 1px solid var(--rw-border-strong);
+  box-shadow: 0 3px 0 var(--rw-key-shadow), 0 5px 10px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: transform 100ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 100ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, color 140ms ease;
+}
+
+.rw-key:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.rw-key:active:not(:disabled),
+.rw-key-active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--rw-key-shadow), 0 2px 4px rgba(0, 0, 0, 0.24), inset 0 2px 4px rgba(0, 0, 0, 0.22);
+}
+
+.rw-key-accent {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--rw-accent) 92%, white) 0%, var(--rw-accent) 100%);
+  color: var(--rw-accent-ink);
+  border-color: color-mix(in srgb, var(--rw-accent) 70%, black);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--rw-accent) 45%, black), 0 5px 14px var(--rw-accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.rw-key-accent:active:not(:disabled),
+.rw-key-accent.rw-key-active {
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--rw-accent) 45%, black), 0 2px 8px var(--rw-accent-glow), inset 0 2px 4px rgba(0, 0, 0, 0.25);
+}
+
+.rw-led {
+  box-shadow: 0 0 8px currentColor;
+}
+
+/* Engraved hardware screw head */
+.rw-screw {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 32% 30%, var(--rw-metal) 0%, var(--rw-metal-dark) 80%);
+  border: 1px solid rgba(0, 0, 0, 0.5);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.25), 0 1px 1px rgba(255, 255, 255, 0.08);
+  position: relative;
+}
+
+.rw-screw::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 15%;
+  right: 15%;
+  height: 1.5px;
+  background: rgba(0, 0, 0, 0.62);
+  transform: translateY(-50%) rotate(-32deg);
+}
+
+/* Vintage Range Slider */
+.rw-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  background: var(--rw-well);
+  border-radius: 3px;
+  border: 1px solid var(--rw-border);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+  outline: none;
+  cursor: pointer;
+}
+
+.rw-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 22px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--rw-metal) 0%, var(--rw-metal-dark) 100%);
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  cursor: grab;
+}
+
+.rw-slider::-webkit-slider-thumb:active {
+  cursor: grabbing;
+}
+
+.rw-slider::-moz-range-thumb {
+  width: 16px;
+  height: 22px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--rw-metal) 0%, var(--rw-metal-dark) 100%);
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  cursor: grab;
+}
+
+/* Cassette Reel Spinning & Tape Motion */
+@keyframes rw-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.rw-reel-spin {
+  animation: rw-spin 3.4s linear infinite;
+}
+
+.rw-reel-spin-fast {
+  animation: rw-spin 0.7s linear infinite;
+}
+
+.rw-reel-spin-reverse {
+  animation: rw-spin 0.7s linear infinite reverse;
+}
+
+.rw-reel-paused {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rw-reel-spin,
+  .rw-reel-spin-fast,
+  .rw-reel-spin-reverse {
+    animation: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Focus visibility */
+:focus-visible {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: 2px;
+}
+
+/* Tabular numerals helper */
+.rw-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clean scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--rw-well);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--rw-metal-dark);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--rw-metal);
+}
+
+/* Safe area bottom padding for mobile */
+.pb-safe {
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
+}

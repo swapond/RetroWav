@@ -1,0 +1,6 @@
+{
+  "name": "RETRO.WAVE",
+  "description": "A tactile vintage analog cassette player and Hi-Fi stereo deck with real local audio playback, Web Audio DSP effects, live VU and spectrum visualizers, and persistent browser storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
