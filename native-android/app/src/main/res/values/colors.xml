@@ -1,0 +1,6 @@
+<resources>
+    <color name="chassis_dark">#171817</color>
+    <color name="deck_surface">#292A27</color>
+    <color name="amber_accent">#FF9D38</color>
+    <color name="lcd_green">#8F9E78</color>
+</resources>

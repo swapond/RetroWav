@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">RETRO.WAVE</string>
+    <string name="notification_channel_name">Playback</string>
+    <string name="notification_channel_desc">Controls for RETRO.WAVE background music playback</string>
+</resources>
