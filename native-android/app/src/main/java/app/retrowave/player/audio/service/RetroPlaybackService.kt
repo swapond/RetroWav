@@ -99,10 +99,18 @@ class RetroPlaybackService : MediaSessionService() {
                     Player.STATE_ENDED -> "ENDED"
                     else -> "UNKNOWN($playbackState)"
                 }
+                DspEngineBridge.setEngineState(label)
                 DiagnosticLogger.log("Player", "State -> $label")
             }
 
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                DspEngineBridge.setAudioSessionId(audioSessionId)
+                DiagnosticLogger.log("Audio", "AudioSession ID -> $audioSessionId")
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                DspEngineBridge.setPlaybackActive(isPlaying)
+                DspEngineBridge.setEngineState(if (isPlaying) "PLAYING" else "READY/PAUSED")
                 DiagnosticLogger.log("Player", if (isPlaying) "Playing" else "Paused/Stopped")
                 if (!isPlaying) {
                     persistResumePosition(exoPlayer)
@@ -120,6 +128,7 @@ class RetroPlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                DspEngineBridge.setEngineState("ERROR (${error.errorCodeName})")
                 DiagnosticLogger.log(
                     "Error",
                     "Playback error (${error.errorCodeName}): ${error.message}",
@@ -127,6 +136,7 @@ class RetroPlaybackService : MediaSessionService() {
                 )
             }
         })
+        DspEngineBridge.setAudioSessionId(exoPlayer.audioSessionId)
 
         val openAppIntent = PendingIntent.getActivity(
             this,

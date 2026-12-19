@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -39,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -55,6 +57,7 @@ import androidx.core.content.ContextCompat
 import app.retrowave.player.audio.dsp.RetroPresets
 import app.retrowave.player.audio.dsp.VisualizerFrameBuffer
 import app.retrowave.player.audio.dsp.VisualizerSnapshot
+import app.retrowave.player.ui.components.PersistentMiniPlayer
 import app.retrowave.player.ui.screens.LibraryScreen
 import app.retrowave.player.ui.screens.NowPlayingScreen
 import app.retrowave.player.ui.screens.PlaylistsScreen
@@ -63,6 +66,7 @@ import app.retrowave.player.ui.screens.SoundStudioScreen
 import app.retrowave.player.ui.screens.VisualizerScreen
 import app.retrowave.player.ui.theme.LocalRetroPalette
 import app.retrowave.player.ui.theme.RetroWaveTheme
+import app.retrowave.player.util.AudioHardwareHelper
 import app.retrowave.player.util.DiagnosticLogger
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -79,6 +83,8 @@ enum class RetroTab(val label: String, val icon: ImageVector) {
 class MainActivity : ComponentActivity() {
 
     private lateinit var app: RetroWaveApp
+    private val volumeRefreshTick = mutableStateOf(0)
+    private val isResumed = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,26 +95,46 @@ class MainActivity : ComponentActivity() {
         setContent {
             val prefs by app.playbackController.preferences.collectAsState()
             RetroWaveTheme(hardwareTheme = prefs.theme) {
-                RetroWaveShell(app = app)
+                RetroWaveShell(
+                    app = app,
+                    volumeRefreshTick = volumeRefreshTick.value,
+                    isResumed = isResumed.value
+                )
             }
         }
     }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            // Let system change STREAM_MUSIC volume, then refresh rotary knob display
+            val handled = super.onKeyDown(keyCode, event)
+            volumeRefreshTick.value++
+            return handled
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onResume() {
         super.onResume()
+        isResumed.value = true
         app.playbackController.connect()
+        volumeRefreshTick.value++
         VisualizerFrameBuffer.setEnabled(true)
     }
 
     override fun onPause() {
-        // Suspend visualizer polling & processor frame copying when UI leaves foreground
+        isResumed.value = false
         VisualizerFrameBuffer.setEnabled(false)
         super.onPause()
     }
 }
 
 @Composable
-private fun RetroWaveShell(app: RetroWaveApp) {
+private fun RetroWaveShell(
+    app: RetroWaveApp,
+    volumeRefreshTick: Int,
+    isResumed: Boolean
+) {
     val controller = app.playbackController
     val context = LocalContext.current
     val palette = LocalRetroPalette.current
@@ -116,6 +142,7 @@ private fun RetroWaveShell(app: RetroWaveApp) {
     val playback by controller.playbackState.collectAsState()
     val prefs by controller.preferences.collectAsState()
     val tracks by controller.tracks.collectAsState()
+    val favorites by controller.favorites.collectAsState()
     val recentlyPlayed by controller.recentlyPlayed.collectAsState()
     val playlists by controller.playlists.collectAsState()
     val crossRefs by controller.playlistCrossRefs.collectAsState()
@@ -126,15 +153,24 @@ private fun RetroWaveShell(app: RetroWaveApp) {
     var visSnapshot by remember { mutableStateOf(VisualizerSnapshot()) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Poll visualizer buffer gently only while playing and on visual tabs
-    LaunchedEffect(playback.isPlaying, currentTab) {
-        if (!playback.isPlaying || (currentTab != RetroTab.DECK && currentTab != RetroTab.METERS)) {
+    val systemReducedMotion = remember(volumeRefreshTick) {
+        AudioHardwareHelper.isSystemReducedMotion(context)
+    }
+    val effectiveReducedMotion = systemReducedMotion || prefs.reducedMotion
+
+    var mediaVolume by remember { mutableFloatStateOf(AudioHardwareHelper.getMediaVolumeFraction(context)) }
+    LaunchedEffect(volumeRefreshTick) {
+        mediaVolume = AudioHardwareHelper.getMediaVolumeFraction(context)
+    }
+
+    LaunchedEffect(isResumed, playback.isPlaying, currentTab) {
+        if (!isResumed || !playback.isPlaying || (currentTab != RetroTab.DECK && currentTab != RetroTab.METERS)) {
             visSnapshot = VisualizerSnapshot()
             return@LaunchedEffect
         }
         while (isActive) {
             visSnapshot = VisualizerFrameBuffer.read()
-            delay(40L) // ~25 fps light UI update
+            delay(40L)
         }
     }
 
@@ -179,9 +215,7 @@ private fun RetroWaveShell(app: RetroWaveApp) {
         if (hasAudioPerm) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val hasNotif = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-                if (!hasNotif) {
-                    permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-                }
+                if (!hasNotif) permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
             }
             controller.scanDeviceMusic()
         } else {
@@ -201,6 +235,9 @@ private fun RetroWaveShell(app: RetroWaveApp) {
         tracks.firstOrNull { it.id == playback.currentTrackId }
     }
     val allPresets = remember(customPresets) { RetroPresets.BUILT_IN + customPresets }
+    val progress = if (playback.durationMs > 0L) {
+        (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
 
     Scaffold(
         modifier = Modifier
@@ -210,38 +247,51 @@ private fun RetroWaveShell(app: RetroWaveApp) {
         containerColor = palette.chassis,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(palette.panel)
-                    .height(62.dp)
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RetroTab.entries.forEach { tab ->
-                    val selected = currentTab == tab
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(54.dp)
-                            .clickable { currentTab = tab },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            tint = if (selected) palette.accent else palette.textMuted,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = tab.label.uppercase(),
-                            color = if (selected) palette.accent else palette.textMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        )
+            Column(modifier = Modifier.fillMaxWidth().background(palette.chassis)) {
+                // Persistent Mini Player — shown ONLY while actively playing on non-Deck tabs
+                PersistentMiniPlayer(
+                    visible = playback.isPlaying && currentTab != RetroTab.DECK,
+                    track = currentTrack,
+                    isPlaying = playback.isPlaying,
+                    progress = progress,
+                    reducedMotion = effectiveReducedMotion,
+                    onTogglePlayPause = controller::togglePlayPause,
+                    onOpenDeck = { currentTab = RetroTab.DECK }
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.panel)
+                        .height(60.dp)
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RetroTab.entries.forEach { tab ->
+                        val selected = currentTab == tab
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
+                                .clickable { currentTab = tab },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = if (selected) palette.accent else palette.textMuted,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = tab.label.uppercase(),
+                                color = if (selected) palette.accent else palette.textMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 9.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }
@@ -257,8 +307,18 @@ private fun RetroWaveShell(app: RetroWaveApp) {
                     playback = playback,
                     prefs = prefs,
                     currentTrack = currentTrack,
+                    recentlyPlayed = recentlyPlayed,
+                    favorites = favorites,
                     allPresets = allPresets,
                     visSnapshot = visSnapshot,
+                    mediaVolumeFraction = mediaVolume,
+                    reducedMotion = effectiveReducedMotion,
+                    roomAnimationsActive = isResumed && prefs.roomAnimationsEnabled && !effectiveReducedMotion,
+                    onVolumeChange = { fraction ->
+                        mediaVolume = fraction
+                        AudioHardwareHelper.setMediaVolumeFraction(context, fraction)
+                    },
+                    onPlayTrack = { track, ctx -> controller.playTrack(track, ctx) },
                     onPlayPause = controller::togglePlayPause,
                     onStop = controller::stopPlayback,
                     onNext = controller::skipNext,
@@ -269,6 +329,9 @@ private fun RetroWaveShell(app: RetroWaveApp) {
                     onToggleFavorite = { currentTrack?.let(controller::toggleFavorite) },
                     onSelectPreset = controller::selectPreset,
                     onIntensityChange = controller::setRetroIntensity,
+                    onAtmosphereNoiseChange = { v ->
+                        controller.updateDsp { it.copy(params = it.params.copy(analogAtmosphere = v)) }
+                    },
                     onSelectAb = controller::setAbMode,
                     onToggleBypass = controller::toggleMasterDsp,
                     onOpenStudio = { currentTab = RetroTab.STUDIO },
@@ -305,6 +368,7 @@ private fun RetroWaveShell(app: RetroWaveApp) {
                 RetroTab.STUDIO -> SoundStudioScreen(
                     dsp = prefs.dsp,
                     customPresets = customPresets,
+                    hapticsEnabled = prefs.hapticsEnabled,
                     onSelectPreset = controller::selectPreset,
                     onUpdateDsp = controller::updateDsp,
                     onSetAb = controller::setAbMode,
@@ -312,24 +376,31 @@ private fun RetroWaveShell(app: RetroWaveApp) {
                     onToggleAutoLevel = controller::toggleAutoLevelMatch,
                     onResetPreset = controller::resetActivePreset,
                     onSaveCustomPreset = controller::saveCustomPreset,
+                    onRenameCustomPreset = controller::renameCustomPreset,
                     onDeleteCustomPreset = controller::deleteCustomPreset
                 )
                 RetroTab.METERS -> VisualizerScreen(
                     mode = prefs.visualizerMode,
                     snapshot = visSnapshot,
                     isPlaying = playback.isPlaying,
+                    reducedMotion = effectiveReducedMotion,
                     formatInfo = playback.activeFormatInfo,
                     onSelectMode = controller::setVisualizerMode
                 )
                 RetroTab.SETTINGS -> SettingsScreen(
                     prefs = prefs,
                     playback = playback,
+                    systemReducedMotion = systemReducedMotion,
                     diagnostics = diagnostics,
                     onSelectTheme = controller::setTheme,
+                    onSelectRoomAtmosphere = controller::setRoomAtmosphere,
+                    onRoomAnimationsChange = controller::setRoomAnimations,
                     onSpeedChange = controller::setPlaybackSpeed,
                     onGaplessChange = controller::setGapless,
                     onHapticsChange = controller::setHaptics,
+                    onReducedMotionChange = controller::setReducedMotion,
                     onAutoLevelChange = controller::toggleAutoLevelMatch,
+                    onResetDsp = controller::resetActivePreset,
                     onSleepTimer = controller::setSleepTimer,
                     onScanMusic = ::requestScanWithPermission,
                     onImportFiles = ::launchSafPicker,

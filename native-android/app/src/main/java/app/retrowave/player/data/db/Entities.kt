@@ -17,6 +17,7 @@ data class TrackEntity(
     val sizeBytes: Long,
     val mimeType: String,
     val albumArtUri: String? = null,
+    val folderName: String = "Local Music",
     val addedAt: Long,
     val lastPlayedAt: Long? = null,
     val isFavorite: Boolean = false

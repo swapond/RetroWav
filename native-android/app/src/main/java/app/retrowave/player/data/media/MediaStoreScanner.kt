@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import app.retrowave.player.data.db.TrackEntity
@@ -16,6 +17,7 @@ import java.security.MessageDigest
 /**
  * Google Play-compliant scoped storage scanner using MediaStore and
  * Storage Access Framework (SAF) persistent document URIs.
+ * Captures folder paths cleanly for Folder browsing.
  */
 class MediaStoreScanner(private val context: Context) {
 
@@ -23,7 +25,7 @@ class MediaStoreScanner(private val context: Context) {
         val results = mutableListOf<TrackEntity>()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
 
-        val projection = arrayOf(
+        val projectionList = mutableListOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
@@ -34,6 +36,12 @@ class MediaStoreScanner(private val context: Context) {
             MediaStore.Audio.Media.MIME_TYPE,
             MediaStore.Audio.Media.DISPLAY_NAME
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            projectionList.add(MediaStore.Audio.Media.RELATIVE_PATH)
+        } else {
+            @Suppress("DEPRECATION")
+            projectionList.add(MediaStore.Audio.Media.DATA)
+        }
 
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 5000"
         val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
@@ -41,7 +49,7 @@ class MediaStoreScanner(private val context: Context) {
         val albumArtBase = Uri.parse("content://media/external/audio/albumart")
 
         runCatching {
-            context.contentResolver.query(collection, projection, selection, null, sortOrder)?.use { cursor ->
+            context.contentResolver.query(collection, projectionList.toTypedArray(), selection, null, sortOrder)?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
                 val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
                 val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
@@ -51,6 +59,13 @@ class MediaStoreScanner(private val context: Context) {
                 val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
                 val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
                 val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+                } else -1
+                @Suppress("DEPRECATION")
+                val dataCol = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                } else -1
 
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(idCol)
@@ -61,9 +76,22 @@ class MediaStoreScanner(private val context: Context) {
                     val artist = cursor.getString(artistCol)?.takeIf { it != "<unknown>" && it.isNotBlank() } ?: "Unknown Artist"
                     val album = cursor.getString(albumCol)?.takeIf { it != "<unknown>" && it.isNotBlank() } ?: "Local Library"
                     val albumId = cursor.getLong(albumIdCol)
+                    // Only attach album art URI when albumId is valid (> 0); UI still falls back cleanly on load error
                     val artUri = if (albumId > 0L) ContentUris.withAppendedId(albumArtBase, albumId).toString() else null
                     val mime = cursor.getString(mimeCol) ?: "audio/mpeg"
                     val ext = displayName.substringAfterLast('.', "").uppercase().ifBlank { mimeToFormat(mime) }
+
+                    val folderName = when {
+                        relPathCol >= 0 -> cursor.getString(relPathCol)
+                            ?.trim('/')
+                            ?.substringAfterLast('/')
+                            ?.ifBlank { "Device Storage" } ?: "Device Storage"
+                        dataCol >= 0 -> cursor.getString(dataCol)
+                            ?.substringBeforeLast('/')
+                            ?.substringAfterLast('/')
+                            ?.ifBlank { "Device Storage" } ?: "Device Storage"
+                        else -> "Device Storage"
+                    }
 
                     results.add(
                         TrackEntity(
@@ -77,6 +105,7 @@ class MediaStoreScanner(private val context: Context) {
                             sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
                             mimeType = mime,
                             albumArtUri = artUri,
+                            folderName = folderName,
                             addedAt = now
                         )
                     )
@@ -143,6 +172,13 @@ class MediaStoreScanner(private val context: Context) {
                 runCatching { retriever.release() }
             }
 
+            val folderHint = uri.lastPathSegment
+                ?.substringBeforeLast('/', "")
+                ?.substringAfterLast(':', "")
+                ?.substringAfterLast('/')
+                ?.takeIf { it.isNotBlank() }
+                ?: "Imported Files"
+
             val ext = displayName.substringAfterLast('.', "").uppercase().ifBlank { mimeToFormat(mime) }
             TrackEntity(
                 id = "saf_${sha1Short(uri.toString())}",
@@ -155,6 +191,7 @@ class MediaStoreScanner(private val context: Context) {
                 sizeBytes = sizeBytes,
                 mimeType = mime,
                 albumArtUri = null,
+                folderName = folderHint,
                 addedAt = now
             )
         }.onFailure { err ->

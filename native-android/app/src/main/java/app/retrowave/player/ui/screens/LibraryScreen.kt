@@ -20,11 +20,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
@@ -46,7 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,10 +59,26 @@ import androidx.compose.ui.unit.sp
 import app.retrowave.player.audio.dsp.LibrarySort
 import app.retrowave.player.data.db.PlaylistEntity
 import app.retrowave.player.data.db.TrackEntity
+import app.retrowave.player.ui.components.CassetteArtwork
 import app.retrowave.player.ui.components.SectionHeader
 import app.retrowave.player.ui.components.formatDuration
 import app.retrowave.player.ui.theme.LocalRetroPalette
-import coil.compose.AsyncImage
+
+private enum class LibraryBrowseTab(val label: String) {
+    TRACKS("Tracks"),
+    ALBUMS("Albums"),
+    ARTISTS("Artists"),
+    FOLDERS("Folders"),
+    RECENT("Recent"),
+    FAVORITES("Favs")
+}
+
+private data class LibraryGroup(
+    val title: String,
+    val subtitle: String,
+    val artUri: String?,
+    val tracks: List<TrackEntity>
+)
 
 @Composable
 fun LibraryScreen(
@@ -78,45 +98,107 @@ fun LibraryScreen(
 ) {
     val palette = LocalRetroPalette.current
     var query by remember { mutableStateOf("") }
-    var favoritesOnly by remember { mutableStateOf(false) }
+    var browseTab by remember { mutableStateOf(LibraryBrowseTab.TRACKS) }
     var sort by remember { mutableStateOf(LibrarySort.RECENT) }
+    var drillGroupTitle by remember { mutableStateOf<String?>(null) }
 
-    val filtered = remember(tracks, query, favoritesOnly, sort) {
+    val matchingTracks = remember(tracks, query, sort) {
         val base = tracks.filter { t ->
-            val matchFav = !favoritesOnly || t.isFavorite
-            val matchQuery = query.isBlank() ||
+            query.isBlank() ||
                 t.title.contains(query, ignoreCase = true) ||
                 t.artist.contains(query, ignoreCase = true) ||
-                t.album.contains(query, ignoreCase = true)
-            matchFav && matchQuery
+                t.album.contains(query, ignoreCase = true) ||
+                t.folderName.contains(query, ignoreCase = true)
         }
         when (sort) {
             LibrarySort.RECENT -> base.sortedByDescending { it.addedAt }
             LibrarySort.TITLE -> base.sortedBy { it.title.lowercase() }
             LibrarySort.ARTIST -> base.sortedBy { it.artist.lowercase() }
+            LibrarySort.DURATION -> base.sortedByDescending { it.durationMs }
+        }
+    }
+
+    val activeGroups: List<LibraryGroup> = remember(matchingTracks, browseTab) {
+        when (browseTab) {
+            LibraryBrowseTab.ALBUMS -> matchingTracks
+                .groupBy { it.album }
+                .map { (album, list) ->
+                    LibraryGroup(
+                        title = album,
+                        subtitle = "${list.first().artist} · ${list.size} track(s)",
+                        artUri = list.firstOrNull { it.albumArtUri != null }?.albumArtUri,
+                        tracks = list
+                    )
+                }.sortedBy { it.title.lowercase() }
+
+            LibraryBrowseTab.ARTISTS -> matchingTracks
+                .groupBy { it.artist }
+                .map { (artist, list) ->
+                    val albumCount = list.map { it.album }.distinct().size
+                    LibraryGroup(
+                        title = artist,
+                        subtitle = "$albumCount album(s) · ${list.size} track(s)",
+                        artUri = list.firstOrNull { it.albumArtUri != null }?.albumArtUri,
+                        tracks = list
+                    )
+                }.sortedBy { it.title.lowercase() }
+
+            LibraryBrowseTab.FOLDERS -> matchingTracks
+                .groupBy { it.folderName }
+                .map { (folder, list) ->
+                    LibraryGroup(
+                        title = folder,
+                        subtitle = "${list.size} audio file(s)",
+                        artUri = null,
+                        tracks = list
+                    )
+                }.sortedBy { it.title.lowercase() }
+
+            else -> emptyList()
+        }
+    }
+
+    val displayedTracks: List<TrackEntity> = remember(browseTab, matchingTracks, recentlyPlayed, drillGroupTitle, activeGroups) {
+        if (drillGroupTitle != null) {
+            activeGroups.firstOrNull { it.title == drillGroupTitle }?.tracks ?: emptyList()
+        } else {
+            when (browseTab) {
+                LibraryBrowseTab.TRACKS -> matchingTracks
+                LibraryBrowseTab.RECENT -> {
+                    if (recentlyPlayed.isNotEmpty()) recentlyPlayed
+                    else matchingTracks.sortedByDescending { it.addedAt }.take(20)
+                }
+                LibraryBrowseTab.FAVORITES -> matchingTracks.filter { it.isFavorite }
+                else -> emptyList()
+            }
         }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (drillGroupTitle != null) {
+                IconButton(onClick = { drillGroupTitle = null }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.accent)
+                }
+            }
             SectionHeader(
-                title = "Music Library",
-                subtitle = "${tracks.size} local track(s)",
+                title = drillGroupTitle ?: "Music Library",
+                subtitle = if (drillGroupTitle != null) "${displayedTracks.size} track(s)" else "${tracks.size} local track(s)",
                 modifier = Modifier.weight(1f)
             )
-            IconButton(onClick = onScanDeviceMusic, enabled = !isScanning) {
+            IconButton(onClick = onScanDeviceMusic, enabled = !isScanning, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.Refresh, contentDescription = "Scan MediaStore", tint = palette.accent)
             }
-            IconButton(onClick = onImportSafFiles, enabled = !isScanning) {
+            IconButton(onClick = onImportSafFiles, enabled = !isScanning, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.FolderOpen, contentDescription = "Import audio files", tint = palette.textPrimary)
             }
         }
@@ -130,18 +212,17 @@ fun LibraryScreen(
         }
 
         if (tracks.isEmpty()) {
-            // Empty state per confirmed user choice (start empty + MediaStore / SAF)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(palette.panel)
                     .border(1.dp, palette.border, RoundedCornerShape(12.dp))
-                    .padding(24.dp),
+                    .padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Default.MusicNote, contentDescription = null, tint = palette.accent, modifier = Modifier.size(40.dp))
+                CassetteArtwork(artUri = null, contentDescription = "Empty rack", modifier = Modifier.size(64.dp))
                 Text(
                     text = "Your cassette rack is empty",
                     color = palette.textPrimary,
@@ -149,7 +230,7 @@ fun LibraryScreen(
                     fontSize = 16.sp
                 )
                 Text(
-                    text = "Scan your device music library using MediaStore or import MP3, FLAC, WAV, M4A, and OGG files via Android's file picker.",
+                    text = "Scan your device music library via MediaStore or import MP3, FLAC, WAV, M4A, and OGG files directly.",
                     color = palette.textMuted,
                     fontSize = 13.sp
                 )
@@ -159,7 +240,7 @@ fun LibraryScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = palette.accent, contentColor = Color(0xFF1A140D)),
                         modifier = Modifier.height(48.dp)
                     ) {
-                        Text("Scan Device Music", fontWeight = FontWeight.Bold)
+                        Text("Scan Music", fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(
                         onClick = onImportSafFiles,
@@ -175,94 +256,121 @@ fun LibraryScreen(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Search title, artist, album…", color = palette.textMuted, fontSize = 13.sp) },
+            placeholder = { Text("Search tracks, albums, artists, folders…", color = palette.textMuted, fontSize = 13.sp) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = palette.textMuted) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
 
-        // Filter & Sort row
+        // Browse tabs (Tracks, Albums, Artists, Folders, Recent, Favorites)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            FilterTab("ALL (${tracks.size})", !favoritesOnly) { favoritesOnly = false }
-            FilterTab("FAVORITES", favoritesOnly) { favoritesOnly = true }
-            Spacer(Modifier.width(6.dp))
-            LibrarySort.entries.forEach { option ->
-                FilterTab(option.name, sort == option) { sort = option }
+            LibraryBrowseTab.entries.forEach { tab ->
+                FilterChipButton(
+                    label = tab.label.uppercase(),
+                    selected = browseTab == tab && drillGroupTitle == null,
+                    onClick = { browseTab = tab; drillGroupTitle = null }
+                )
             }
         }
 
-        if (recentlyPlayed.isNotEmpty() && query.isBlank() && !favoritesOnly) {
-            Text(
-                text = "RECENTLY PLAYED",
-                color = palette.textMuted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold
-            )
+        // Sort strip for flat track lists
+        if (browseTab == LibraryBrowseTab.TRACKS || drillGroupTitle != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                recentlyPlayed.take(8).forEach { track ->
-                    Column(
-                        modifier = Modifier
-                            .width(136.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(palette.panel)
-                            .border(1.dp, if (track.id == currentTrackId) palette.accent else palette.border, RoundedCornerShape(8.dp))
-                            .clickable { onPlayTrack(track, recentlyPlayed) }
-                            .padding(8.dp)
-                    ) {
-                        Text(
-                            text = track.title,
-                            color = palette.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = track.artist,
-                            color = palette.textMuted,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                Text("SORT:", color = palette.textMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                LibrarySort.entries.forEach { option ->
+                    FilterChipButton(
+                        label = option.name,
+                        selected = sort == option,
+                        onClick = { sort = option }
+                    )
                 }
             }
         }
+
+        val showGroups = drillGroupTitle == null &&
+            (browseTab == LibraryBrowseTab.ALBUMS || browseTab == LibraryBrowseTab.ARTISTS || browseTab == LibraryBrowseTab.FOLDERS)
 
         LazyColumn(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            items(filtered, key = { it.id }) { track ->
-                TrackRow(
-                    track = track,
-                    isActive = track.id == currentTrackId,
-                    playlists = playlists,
-                    onClick = { onPlayTrack(track, filtered) },
-                    onToggleFavorite = { onToggleFavorite(track) },
-                    onPlayNext = { onPlayNext(track) },
-                    onAddToQueue = { onAddToQueue(track) },
-                    onAddToPlaylist = { plId -> onAddToPlaylist(plId, track.id) },
-                    onDelete = { onDeleteTrack(track) }
-                )
+            if (showGroups) {
+                if (activeGroups.isEmpty()) {
+                    item { EmptyFilterNotice("No matching groups found.") }
+                } else {
+                    items(activeGroups, key = { "${browseTab.name}_${it.title}" }) { group ->
+                        val fallbackIcon = when (browseTab) {
+                            LibraryBrowseTab.ALBUMS -> Icons.Default.Album
+                            LibraryBrowseTab.ARTISTS -> Icons.Default.Person
+                            else -> Icons.Default.Folder
+                        }
+                        GroupRow(
+                            group = group,
+                            icon = fallbackIcon,
+                            useArtwork = browseTab == LibraryBrowseTab.ALBUMS || browseTab == LibraryBrowseTab.ARTISTS,
+                            onClick = { drillGroupTitle = group.title }
+                        )
+                    }
+                }
+            } else {
+                if (displayedTracks.isEmpty()) {
+                    item {
+                        EmptyFilterNotice(
+                            when (browseTab) {
+                                LibraryBrowseTab.FAVORITES -> "No favorite tracks yet. Tap the heart icon on any song."
+                                else -> "No matching tracks found."
+                            }
+                        )
+                    }
+                } else {
+                    items(displayedTracks, key = { it.id }) { track ->
+                        TrackRow(
+                            track = track,
+                            isActive = track.id == currentTrackId,
+                            playlists = playlists,
+                            onClick = { onPlayTrack(track, displayedTracks) },
+                            onToggleFavorite = { onToggleFavorite(track) },
+                            onPlayNext = { onPlayNext(track) },
+                            onAddToQueue = { onAddToQueue(track) },
+                            onAddToPlaylist = { plId -> onAddToPlaylist(plId, track.id) },
+                            onDelete = { onDeleteTrack(track) }
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun FilterTab(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun EmptyFilterNotice(message: String) {
+    val palette = LocalRetroPalette.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(palette.panel)
+            .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(message, color = palette.textMuted, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun FilterChipButton(label: String, selected: Boolean, onClick: () -> Unit) {
     val palette = LocalRetroPalette.current
     Box(
         modifier = Modifier
@@ -270,7 +378,7 @@ private fun FilterTab(label: String, selected: Boolean, onClick: () -> Unit) {
             .background(if (selected) palette.accent else palette.panel)
             .border(1.dp, if (selected) palette.accent else palette.border, RoundedCornerShape(6.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
     ) {
         Text(
             text = label,
@@ -279,6 +387,65 @@ private fun FilterTab(label: String, selected: Boolean, onClick: () -> Unit) {
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold
         )
+    }
+}
+
+@Composable
+private fun GroupRow(
+    group: LibraryGroup,
+    icon: ImageVector,
+    useArtwork: Boolean,
+    onClick: () -> Unit
+) {
+    val palette = LocalRetroPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(palette.panel)
+            .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (useArtwork) {
+            CassetteArtwork(
+                artUri = group.artUri,
+                contentDescription = group.title,
+                modifier = Modifier.size(44.dp)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(palette.chassis)
+                    .border(1.dp, palette.border, RoundedCornerShape(6.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = palette.accent, modifier = Modifier.size(22.dp))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = group.title,
+                color = palette.textPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = group.subtitle,
+                color = palette.textMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(Icons.Default.MusicNote, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -304,27 +471,15 @@ private fun TrackRow(
             .background(if (isActive) palette.panelElevated else palette.panel)
             .border(1.dp, if (isActive) palette.accent else palette.border, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
-            .padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
+            .padding(start = 8.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(palette.chassis),
-            contentAlignment = Alignment.Center
-        ) {
-            if (track.albumArtUri != null) {
-                AsyncImage(
-                    model = track.albumArtUri,
-                    contentDescription = track.album,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(Icons.Default.MusicNote, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(20.dp))
-            }
-        }
+        // Consistent RETRO.WAVE cassette fallback whenever artwork is absent/invalid
+        CassetteArtwork(
+            artUri = track.albumArtUri,
+            contentDescription = track.album,
+            modifier = Modifier.size(44.dp)
+        )
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -332,6 +487,7 @@ private fun TrackRow(
                 color = if (isActive) palette.accent else palette.textPrimary,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
+                lineHeight = 18.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -344,17 +500,17 @@ private fun TrackRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(42.dp)) {
+        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(48.dp)) {
             Icon(
                 imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                 contentDescription = "Favorite",
                 tint = if (track.isFavorite) palette.accent else palette.textMuted,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(19.dp)
             )
         }
         Box {
-            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(42.dp)) {
-                Icon(Icons.Default.MoreVert, contentDescription = "More", tint = palette.textMuted)
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = palette.textMuted)
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(text = { Text("Play Next") }, onClick = { menuOpen = false; onPlayNext() })

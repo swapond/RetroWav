@@ -90,6 +90,9 @@ interface CustomPresetDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(preset: CustomPresetEntity)
 
+    @Query("UPDATE custom_presets SET name = :name WHERE id = :id")
+    suspend fun renameById(id: String, name: String)
+
     @Query("DELETE FROM custom_presets WHERE id = :id")
     suspend fun deleteById(id: String)
 }

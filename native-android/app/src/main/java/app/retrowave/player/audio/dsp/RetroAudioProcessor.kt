@@ -2,7 +2,6 @@ package app.retrowave.player.audio.dsp
 
 import androidx.annotation.OptIn
 import androidx.media3.common.C
-import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.UnhandledAudioFormatException
 import androidx.media3.common.audio.BaseAudioProcessor
@@ -10,6 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import app.retrowave.player.util.DiagnosticLogger
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
@@ -17,7 +17,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
-import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -26,17 +25,23 @@ import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
- * Pure Kotlin real-time DSP core extracted from Media3 BaseAudioProcessor
- * so every stage can be unit-tested cleanly on the JVM without Android framework deps.
+ * Pure Kotlin real-time DSP core running on ExoPlayer's audio rendering thread
+ * (and directly unit-testable on the JVM).
  *
- * Zero heap allocations occur inside [processFrame] once initialized via [configure].
+ * Includes the 4 independent analog noise layers:
+ *   A. Cassette Tape Hiss (soft broadband pink-ish noise with analog HF roll-off)
+ *   B. Vinyl Crackle (organic fine surface texture & platter rumble)
+ *   C. Analog Record Pops (infrequent randomized soft transient impulses)
+ *   D. Analog Hum (subtle 50Hz or 60Hz vintage equipment hum)
+ *
+ * Zero heap allocations occur inside [processFrame] once configured.
  */
 class RetroDspCore {
 
     private var sampleRate: Float = 44100f
     private var channels: Int = 2
 
-    // Filter bank (per channel: 0=L, 1=R)
+    // Music filter bank (per channel: 0=L, 1=R)
     private val hpfA = Array(2) { BiquadFilter() }
     private val hpfB = Array(2) { BiquadFilter() }
     private val lpfA = Array(2) { BiquadFilter() }
@@ -45,18 +50,28 @@ class RetroDspCore {
     private val warmthPeak = Array(2) { BiquadFilter() }
     private val speakerPeak = Array(2) { BiquadFilter() }
     private val trebleShelf = Array(2) { BiquadFilter() }
-    private val hissBandFilter = Array(2) { BiquadFilter() }
+
+    // Dedicated analog noise shaping filters
+    private val hissLpFilter = Array(2) { BiquadFilter() }
+    private val hissHpFilter = Array(2) { BiquadFilter() }
     private val crackleHpFilter = Array(2) { BiquadFilter() }
 
     // Dynamics state
     private var compEnv = 0f
     private var limiterEnv = 0f
 
-    // Smooth wet crossfade (0 = clean A, 1 = retro B)
+    // Click-free parameter smoothing
     private var wetMix = 0f
     private var wetCoeff = 0.002f
+    private var noiseFadeCoeff = 0.001f
 
-    // Cached parameters to avoid recomputing trig coefficients every sample
+    private var smoothNoiseMaster = 0f
+    private var smoothHissGain = 0f
+    private var smoothCrackleGain = 0f
+    private var smoothPopsGain = 0f
+    private var smoothHumGain = 0f
+
+    // Cached filter params
     private var cachedHpf = -1f
     private var cachedLpf = -1f
     private var cachedBass = -999f
@@ -73,7 +88,7 @@ class RetroDspCore {
     private var prevCrushL = 0f
     private var prevCrushR = 0f
 
-    // Ring-buffer fractional-delay Wow & Flutter (max 60ms delay line)
+    // Ring-buffer fractional-delay Wow & Flutter
     private var delayBufferL = FloatArray(4096)
     private var delayBufferR = FloatArray(4096)
     private var delayWritePos = 0
@@ -81,7 +96,7 @@ class RetroDspCore {
     private var lfoPhaseFlutter1 = 0.0
     private var lfoPhaseFlutter2 = 0.0
 
-    // Lightweight warm damped stereo ambience comb tail
+    // Warm damped stereo ambience comb tail
     private var ambBufL = FloatArray(8192)
     private var ambBufR = FloatArray(9012)
     private var ambPosL = 0
@@ -89,36 +104,44 @@ class RetroDspCore {
     private var ambLpL = 0f
     private var ambLpR = 0f
 
-    // Fast lock-free PRNG & pink-ish noise generator state
+    // Fast lock-free PRNG & noise generator states
     private var rngState: Int = 0x5EED1234
     private val pinkB = Array(2) { FloatArray(7) }
     private val rumble = FloatArray(2)
     private val lastDust = FloatArray(2)
 
+    // Layer C: Analog Record Pops (soft decaying transient envelope per channel)
+    private val popEnv = FloatArray(2)
+    private val popSign = FloatArray(2)
+    private var popCooldownSamples = 18000
+
+    // Layer D: Analog Hum oscillator phase (50Hz or 60Hz)
+    private var humPhase = 0.0
+
     fun configure(sampleRateHz: Int, channelCount: Int) {
         sampleRate = sampleRateHz.coerceAtLeast(8000).toFloat()
         channels = channelCount.coerceIn(1, 2)
 
-        // ~18ms A/B smoothing ramp for click-free switching
+        // ~18ms A/B crossfade & ~35ms noise fade for click-free toggling/pausing
         wetCoeff = (1f - exp(-1.0 / (sampleRate * 0.018))).toFloat()
+        noiseFadeCoeff = (1f - exp(-1.0 / (sampleRate * 0.035))).toFloat()
 
-        // Preallocate delay line covering >= 60ms
         val delayLen = max(2048, nextPow2((sampleRate * 0.07f).toInt()))
         if (delayBufferL.size != delayLen) {
             delayBufferL = FloatArray(delayLen)
             delayBufferR = FloatArray(delayLen)
         }
 
-        // Preallocate warm ambience delay lines (~140ms / ~173ms)
         val ambLenL = max(1024, (sampleRate * 0.141f).toInt())
         val ambLenR = max(1024, (sampleRate * 0.173f).toInt())
         if (ambBufL.size != ambLenL) ambBufL = FloatArray(ambLenL)
         if (ambBufR.size != ambLenR) ambBufR = FloatArray(ambLenR)
 
-        // Static noise shaping filters
+        // Analog tape hiss contour: gentle low cut + softened HF roll-off (~7.2kHz)
         for (ch in 0..1) {
-            hissBandFilter[ch].setBandPass(sampleRate, 4600f, 0.55f)
-            crackleHpFilter[ch].setHighPass(sampleRate, 175f, 0.707f)
+            hissHpFilter[ch].setHighPass(sampleRate, 480f, 0.65f)
+            hissLpFilter[ch].setLowPass(sampleRate, 7200f, 0.62f)
+            crackleHpFilter[ch].setHighPass(sampleRate, 260f, 0.707f)
         }
 
         invalidateCoeffCache()
@@ -146,11 +169,14 @@ class RetroDspCore {
             warmthPeak[ch].reset()
             speakerPeak[ch].reset()
             trebleShelf[ch].reset()
-            hissBandFilter[ch].reset()
+            hissHpFilter[ch].reset()
+            hissLpFilter[ch].reset()
             crackleHpFilter[ch].reset()
             pinkB[ch].fill(0f)
             rumble[ch] = 0f
             lastDust[ch] = 0f
+            popEnv[ch] = 0f
+            popSign[ch] = 1f
         }
         delayBufferL.fill(0f)
         delayBufferR.fill(0f)
@@ -168,6 +194,13 @@ class RetroDspCore {
         heldR = 0f
         prevCrushL = 0f
         prevCrushR = 0f
+        humPhase = 0.0
+        popCooldownSamples = (sampleRate * 0.4f).toInt()
+        smoothNoiseMaster = 0f
+        smoothHissGain = 0f
+        smoothCrackleGain = 0f
+        smoothPopsGain = 0f
+        smoothHumGain = 0f
     }
 
     private fun updateFilterCoefficients(p: RetroParams) {
@@ -212,16 +245,23 @@ class RetroDspCore {
     }
 
     /**
-     * Processes one stereo frame (or duplicated mono frame) in-place, writing
-     * results to [outFrame] (length >= 2) to avoid heap allocations.
+     * Processes one stereo frame (or duplicated mono frame) in-place with zero allocations.
+     * [noiseAllowed] smoothly fades noise to silence when playback is paused/stopped.
      */
-    fun processFrame(inL: Float, inR: Float, resolved: ResolvedRetroParams, outFrame: FloatArray) {
+    fun processFrame(
+        inL: Float,
+        inR: Float,
+        resolved: ResolvedRetroParams,
+        outFrame: FloatArray,
+        noiseAllowed: Boolean = true
+    ) {
         val targetWet = if (resolved.retroEngaged) 1f else 0f
         wetMix += (targetWet - wetMix) * wetCoeff
 
         // Fast bypass when completely clean & crossfade finished
         if (!resolved.retroEngaged && wetMix < 0.0002f) {
             wetMix = 0f
+            smoothNoiseMaster *= (1f - noiseFadeCoeff)
             outFrame[0] = softLimit(inL)
             outFrame[1] = softLimit(inR)
             return
@@ -238,11 +278,11 @@ class RetroDspCore {
         l = lpfB[0].process(lpfA[0].process(hpfB[0].process(hpfA[0].process(l))))
         r = lpfB[1].process(lpfA[1].process(hpfB[1].process(hpfA[1].process(r))))
 
-        // 2. 4-Band Parametric EQ (Bass shelf, Warmth, Horn/Speaker peak, Treble shelf)
+        // 2. 4-Band Parametric EQ
         l = trebleShelf[0].process(speakerPeak[0].process(warmthPeak[0].process(bassShelf[0].process(l))))
         r = trebleShelf[1].process(speakerPeak[1].process(warmthPeak[1].process(bassShelf[1].process(r))))
 
-        // 3. Asymmetric Soft-Clip Harmonic Saturation (tape/tube curve)
+        // 3. Asymmetric Soft-Clip Harmonic Saturation
         val satNorm = p.tapeSaturation / 100f
         if (satNorm > 0.01f) {
             val drive = 1f + satNorm * 5.8f
@@ -254,7 +294,7 @@ class RetroDspCore {
             r = tanh((drive * biasR).toDouble()).toFloat() * invNorm * satComp
         }
 
-        // 4. Optional Bit-Depth & Sample-Rate Crusher (1990s Vintage CD)
+        // 4. Optional Bit-Depth & Sample-Rate Crusher (1990s Lo-Fi)
         if (p.bitDepth < 16 || p.sampleRateCrush > 1 || p.digitalColor > 1f) {
             val down = p.sampleRateCrush.coerceIn(1, 12)
             if (crushCounter <= 0) {
@@ -273,7 +313,7 @@ class RetroDspCore {
             r = outCR
         }
 
-        // 5. Analog Tape Compression (smooth envelope follower)
+        // 5. Analog Tape Compression
         val compNorm = p.compression / 100f
         if (compNorm > 0.02f) {
             val peak = max(abs(l), abs(r))
@@ -289,7 +329,7 @@ class RetroDspCore {
             }
         }
 
-        // 6. Ring-Buffer Fractional-Delay Wow & Flutter Modulation
+        // 6. Ring-Buffer Fractional-Delay Wow & Flutter
         val wowNorm = p.wow / 100f
         val flutNorm = p.flutter / 100f
         if (wowNorm > 0.01f || flutNorm > 0.01f) {
@@ -331,7 +371,7 @@ class RetroDspCore {
         l = mid * midGain + side * widthRatio
         r = mid * midGain - side * widthRatio
 
-        // 8. Warm Damped Stereo Ambience (Dreamy Vintage tail)
+        // 8. Warm Damped Stereo Ambience
         val ambLevel = (p.ambience / 100f) * 0.34f
         if (ambLevel > 0.004f) {
             val dL = ambBufL[ambPosL]
@@ -348,27 +388,64 @@ class RetroDspCore {
             r += ambLpR * ambLevel
         }
 
-        // 9. Loudness Auto Makeup Gain (inside Path B so A stays untouched)
+        // 9. Loudness Auto Makeup Gain (music ONLY — never scaled by noise)
         l *= resolved.makeupGain
         r *= resolved.makeupGain
 
-        // 10. Procedural Vinyl Crackle & Pink-ish Tape Hiss Layer
-        val noiseScale = p.noiseIntensity / 100f
-        val hissLevel = (p.tapeHiss / 100f) * noiseScale * 0.095f
-        val crackleLevel = (p.vinylCrackle / 100f) * noiseScale * 0.16f
-        if (hissLevel > 0.0002f || crackleLevel > 0.0002f) {
-            if (hissLevel > 0.0002f) {
-                val hL = hissBandFilter[0].process(nextPink(0))
-                val hR = hissBandFilter[1].process(nextPink(1))
-                l += hL * hissLevel
-                r += hR * hissLevel
+        // 10. Four Independent Real-Time Analog Static Noise Layers (click-free smoothed)
+        val targetMaster = if (noiseAllowed) resolved.masterNoiseScale else 0f
+        smoothNoiseMaster += (targetMaster - smoothNoiseMaster) * noiseFadeCoeff
+        smoothHissGain += ((p.tapeHiss / 100f) * 0.085f - smoothHissGain) * noiseFadeCoeff
+        smoothCrackleGain += ((p.vinylCrackle / 100f) * 0.14f - smoothCrackleGain) * noiseFadeCoeff
+        smoothPopsGain += ((p.recordPops / 100f) * 0.18f - smoothPopsGain) * noiseFadeCoeff
+        smoothHumGain += ((p.analogHum / 100f) * 0.024f - smoothHumGain) * noiseFadeCoeff
+
+        if (smoothNoiseMaster > 0.0004f) {
+            var nL = 0f
+            var nR = 0f
+
+            // A. Cassette Tape Hiss (filtered pink-ish broadband bed)
+            if (smoothHissGain > 0.0002f) {
+                val hL = hissLpFilter[0].process(hissHpFilter[0].process(nextPink(0)))
+                val hR = hissLpFilter[1].process(hissHpFilter[1].process(nextPink(1)))
+                nL += hL * smoothHissGain
+                nR += hR * smoothHissGain
             }
-            if (crackleLevel > 0.0002f) {
-                val cL = crackleHpFilter[0].process(nextVinyl(0))
-                val cR = crackleHpFilter[1].process(nextVinyl(1))
-                l += cL * crackleLevel
-                r += cR * crackleLevel
+
+            // B. Vinyl Crackle (subtle fine surface texture + faint platter rumble)
+            if (smoothCrackleGain > 0.0002f) {
+                val cL = crackleHpFilter[0].process(nextVinylCrackle(0))
+                val cR = crackleHpFilter[1].process(nextVinylCrackle(1))
+                nL += cL * smoothCrackleGain
+                nR += cR * smoothCrackleGain
             }
+
+            // C. Analog Record Pops (infrequent randomized soft transient impulses)
+            if (smoothPopsGain > 0.0002f) {
+                updateRecordPops(p.recordPops)
+                nL += popEnv[0] * popSign[0] * smoothPopsGain
+                nR += popEnv[1] * popSign[1] * smoothPopsGain
+            }
+
+            // D. Analog Equipment Hum (50Hz or 60Hz fundamental + subtle harmonics)
+            if (smoothHumGain > 0.0001f) {
+                val humFreq = if (p.humFrequencyHz == 50) 50.0 else 60.0
+                humPhase += (2.0 * PI * humFreq) / sampleRate
+                if (humPhase > 2.0 * PI) humPhase -= 2.0 * PI
+                val humSample = (
+                    sin(humPhase) * 0.72 +
+                        sin(humPhase * 2.0) * 0.22 +
+                        sin(humPhase * 3.0) * 0.06
+                    ).toFloat() * smoothHumGain
+                nL += humSample
+                nR += humSample
+            }
+
+            // Hard safety clamp on noise bus so noise never overpowers music
+            val mixedNoiseL = (nL * smoothNoiseMaster).coerceIn(-0.22f, 0.22f)
+            val mixedNoiseR = (nR * smoothNoiseMaster).coerceIn(-0.22f, 0.22f)
+            l += mixedNoiseL
+            r += mixedNoiseR
         }
 
         // 11. Click-Free A/B Crossfade & Safety Ceiling Limiter
@@ -377,6 +454,39 @@ class RetroDspCore {
 
         outFrame[0] = softLimit(mixedL)
         outFrame[1] = softLimit(mixedR)
+    }
+
+    private fun updateRecordPops(popIntensityPercent: Float) {
+        // Decay active pop impulses with warm exponential tail (~3-5 ms)
+        popEnv[0] *= 0.968f
+        popEnv[1] *= 0.968f
+        if (popEnv[0] < 0.0005f) popEnv[0] = 0f
+        if (popEnv[1] < 0.0005f) popEnv[1] = 0f
+
+        popCooldownSamples--
+        if (popCooldownSamples <= 0) {
+            val intensity = (popIntensityPercent / 100f).coerceIn(0f, 1f)
+            // Randomize spacing between 0.35s and 2.8s depending on intensity — never repetitive
+            val minGap = (sampleRate * (0.65f - intensity * 0.30f)).toInt().coerceAtLeast(4000)
+            val maxGap = (sampleRate * (3.2f - intensity * 1.6f)).toInt().coerceAtLeast(minGap + 4000)
+            popCooldownSamples = minGap + (nextUniform01() * (maxGap - minGap)).toInt()
+
+            val amp = 0.28f + nextUniform01() * 0.55f
+            val channelPick = nextUniform01()
+            if (channelPick < 0.42f) {
+                popEnv[0] = amp
+                popSign[0] = if (nextWhite() >= 0f) 1f else -1f
+            } else if (channelPick < 0.84f) {
+                popEnv[1] = amp
+                popSign[1] = if (nextWhite() >= 0f) 1f else -1f
+            } else {
+                // Occasional correlated dust tick across both channels
+                popEnv[0] = amp * 0.85f
+                popEnv[1] = amp * 0.72f
+                popSign[0] = if (nextWhite() >= 0f) 1f else -1f
+                popSign[1] = popSign[0]
+            }
+        }
     }
 
     private fun softLimit(x: Float): Float {
@@ -388,7 +498,6 @@ class RetroDspCore {
         }
         val ceiling = 0.94f
         val scaled = if (limiterEnv > ceiling) x * (ceiling / limiterEnv) else x
-        // Gentle asymptotic knee preventing hard digital clipping
         return when {
             scaled > 0.98f -> 0.98f + 0.019f * tanh(((scaled - 0.98f) * 8f).toDouble()).toFloat()
             scaled < -0.98f -> -0.98f + 0.019f * tanh(((scaled + 0.98f) * 8f).toDouble()).toFloat()
@@ -418,22 +527,23 @@ class RetroDspCore {
         b[5] = -0.7616f * b[5] - w * 0.0168980f
         val pink = (b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + w * 0.5362f) * 0.08f
         b[6] = w * 0.115926f
-        return pink * 0.65f + w * 0.09f
+        return pink * 0.70f + w * 0.07f
     }
 
-    private fun nextVinyl(ch: Int): Float {
+    private fun nextVinylCrackle(ch: Int): Float {
         val w = nextWhite()
-        rumble[ch] = rumble[ch] * 0.994f + w * 0.012f
-        var dust = w * 0.012f
+        rumble[ch] = rumble[ch] * 0.995f + w * 0.010f
+        var dust = w * 0.014f
         val r = nextUniform01()
-        if (r > 0.99945f) {
-            dust += nextWhite() * (0.45f + nextUniform01() * 0.5f)
-        } else if (r > 0.9983f) {
-            dust += nextWhite() * 0.18f
+        // Organic fine crackles without harsh repetitive clicking
+        if (r > 0.9989f) {
+            dust += nextWhite() * (0.20f + nextUniform01() * 0.25f)
+        } else if (r > 0.9972f) {
+            dust += nextWhite() * 0.11f
         }
-        val out = dust * 0.72f + lastDust[ch] * 0.28f + rumble[ch]
+        val out = dust * 0.68f + lastDust[ch] * 0.32f + rumble[ch]
         lastDust[ch] = dust
-        return out.coerceIn(-0.9f, 0.9f)
+        return out.coerceIn(-0.65f, 0.65f)
     }
 
     private fun nextPow2(n: Int): Int {
@@ -492,18 +602,6 @@ class BiquadFilter {
         a2 = ((1.0 - alpha) / a0).toFloat()
     }
 
-    fun setBandPass(fs: Float, freq: Float, q: Float) {
-        val w0 = 2.0 * PI * (freq / fs)
-        val cosW = cos(w0)
-        val alpha = sin(w0) / (2.0 * max(0.1f, q))
-        val a0 = 1.0 + alpha
-        b0 = (alpha / a0).toFloat()
-        b1 = 0f
-        b2 = (-alpha / a0).toFloat()
-        a1 = (-2.0 * cosW / a0).toFloat()
-        a2 = ((1.0 - alpha) / a0).toFloat()
-    }
-
     fun setPeaking(fs: Float, freq: Float, q: Float, gainDb: Float) {
         val a = 10.0.pow(gainDb / 40.0)
         val w0 = 2.0 * PI * (freq / fs)
@@ -550,7 +648,8 @@ class BiquadFilter {
 
 /**
  * Media3 [BaseAudioProcessor] running strictly on ExoPlayer's audio rendering thread.
- * Supports 16-bit PCM and Float PCM (mono/stereo) with lock-free atomic parameter updates.
+ * Supports 16-bit PCM and Float PCM (mono/stereo) with lock-free atomic updates
+ * and smooth noise fade-out when paused.
  */
 @OptIn(UnstableApi::class)
 class RetroAudioProcessor : BaseAudioProcessor() {
@@ -559,18 +658,18 @@ class RetroAudioProcessor : BaseAudioProcessor() {
     private val resolvedRef = AtomicReference(
         RetroParamResolver.resolve(DspSettings(), RetroPresets.defaultPreset.makeupDb)
     )
+    private val isPlayingRef = AtomicBoolean(true)
     private val outFrame = FloatArray(2)
     private val waveformBuf = FloatArray(64)
     private val bandAccum = FloatArray(16)
     private val bandsBuf = FloatArray(16)
-    private val formatInfo = AtomicReference("Waiting for audio")
+    private val formatInfo = AtomicReference("Not available")
     private val bypassCount = AtomicInteger(0)
 
     private var activeEncoding = C.ENCODING_INVALID
     private var activeChannels = 0
     private var activeSampleRate = 0
 
-    // Lightweight visualizer decimation
     private var visFrameCounter = 0
     private var sumSqL = 0f
     private var sumSqR = 0f
@@ -582,6 +681,10 @@ class RetroAudioProcessor : BaseAudioProcessor() {
 
     fun updateSettings(settings: DspSettings, makeupDbAtFull: Float) {
         resolvedRef.set(RetroParamResolver.resolve(settings, makeupDbAtFull))
+    }
+
+    fun setPlaybackActive(active: Boolean) {
+        isPlayingRef.set(active)
     }
 
     fun getActiveFormatInfo(): String = formatInfo.get()
@@ -608,7 +711,7 @@ class RetroAudioProcessor : BaseAudioProcessor() {
         val encLabel = if (activeEncoding == C.ENCODING_PCM_FLOAT) "PCM-Float" else "PCM-16"
         val info = "${activeSampleRate / 1000f} kHz · ${activeChannels}ch · $encLabel"
         formatInfo.set(info)
-        DiagnosticLogger.log("DSP", "Configured real-time DSP ($info)")
+        DiagnosticLogger.log("DSP", "Configured real-time DSP + 4-layer Analog Noise ($info)")
         return inputAudioFormat
     }
 
@@ -621,6 +724,7 @@ class RetroAudioProcessor : BaseAudioProcessor() {
         outputBuffer.order(ByteOrder.nativeOrder())
 
         val resolved = resolvedRef.get()
+        val noiseAllowed = isPlayingRef.get()
         val visEnabled = VisualizerFrameBuffer.isEnabled()
 
         if (activeEncoding == C.ENCODING_PCM_16BIT) {
@@ -632,7 +736,7 @@ class RetroAudioProcessor : BaseAudioProcessor() {
                 val l = inputBuffer.short * inv32768
                 val r = if (activeChannels == 2) inputBuffer.short * inv32768 else l
 
-                core.processFrame(l, r, resolved, outFrame)
+                core.processFrame(l, r, resolved, outFrame, noiseAllowed)
                 if (visEnabled) accumulateVisualizer(outFrame[0], outFrame[1])
 
                 outputBuffer.putShort((outFrame[0].coerceIn(-1f, 1f) * 32767f).toInt().toShort())
@@ -640,7 +744,6 @@ class RetroAudioProcessor : BaseAudioProcessor() {
                     outputBuffer.putShort((outFrame[1].coerceIn(-1f, 1f) * 32767f).toInt().toShort())
                 }
             }
-            // Copy any trailing partial byte safely
             while (inputBuffer.hasRemaining()) {
                 outputBuffer.put(inputBuffer.get())
             }
@@ -652,7 +755,7 @@ class RetroAudioProcessor : BaseAudioProcessor() {
                 val l = inputBuffer.float
                 val r = if (activeChannels == 2) inputBuffer.float else l
 
-                core.processFrame(l, r, resolved, outFrame)
+                core.processFrame(l, r, resolved, outFrame, noiseAllowed)
                 if (visEnabled) accumulateVisualizer(outFrame[0], outFrame[1])
 
                 outputBuffer.putFloat(outFrame[0].coerceIn(-1f, 1f))
@@ -679,7 +782,6 @@ class RetroAudioProcessor : BaseAudioProcessor() {
         if (ar > peakR) peakR = ar
 
         val mono = 0.5f * (l + r)
-        // Simple 4-pole low-cost frequency-energy proxy split across 16 display bars
         bandLp[0] += (mono - bandLp[0]) * 0.015f
         bandLp[1] += (mono - bandLp[1]) * 0.06f
         bandLp[2] += (mono - bandLp[2]) * 0.22f
@@ -751,6 +853,6 @@ class RetroAudioProcessor : BaseAudioProcessor() {
         activeEncoding = C.ENCODING_INVALID
         activeChannels = 0
         activeSampleRate = 0
-        formatInfo.set("Idle")
+        formatInfo.set("Not available")
     }
 }

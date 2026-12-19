@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import app.retrowave.player.data.db.PlaylistEntity
 import app.retrowave.player.data.db.PlaylistTrackCrossRef
 import app.retrowave.player.data.db.TrackEntity
+import app.retrowave.player.ui.components.CassetteArtwork
 import app.retrowave.player.ui.components.SectionHeader
 import app.retrowave.player.ui.theme.LocalRetroPalette
 
@@ -143,10 +144,17 @@ fun PlaylistsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { selectedPlaylistId = if (expanded) null else pl.id },
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        CassetteArtwork(
+                            artUri = plTracks.firstOrNull()?.albumArtUri,
+                            contentDescription = pl.name,
+                            cornerRadius = 5.dp,
+                            modifier = Modifier.size(44.dp)
+                        )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(pl.name, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(pl.name, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "${plTracks.size} track(s)",
                                 color = palette.textMuted,
@@ -180,9 +188,16 @@ fun PlaylistsScreen(
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(palette.chassis)
                                     .clickable { onPlayTrack(tr, plTracks) }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                CassetteArtwork(
+                                    artUri = tr.albumArtUri,
+                                    contentDescription = tr.title,
+                                    cornerRadius = 4.dp,
+                                    modifier = Modifier.size(34.dp)
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(tr.title, color = palette.textPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(tr.artist, color = palette.textMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

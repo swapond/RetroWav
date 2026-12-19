@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,27 +41,56 @@ import app.retrowave.player.ui.components.SectionHeader
 import app.retrowave.player.ui.theme.LocalRetroPalette
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.log10
+import kotlin.math.max
 import kotlin.math.sin
+
+private fun toDbLabel(linear: Float): String {
+    if (linear <= 0.001f) return "-∞ dB"
+    val db = 20.0 * log10(linear.coerceIn(0.001f, 1.5f).toDouble())
+    return "${"%+.1f".format(db)} dB"
+}
 
 @Composable
 fun VisualizerScreen(
     mode: VisualizerMode,
     snapshot: VisualizerSnapshot,
     isPlaying: Boolean,
+    reducedMotion: Boolean,
     formatInfo: String,
     onSelectMode: (VisualizerMode) -> Unit
 ) {
     val palette = LocalRetroPalette.current
 
+    // Smooth needle ballistics + decaying peak-hold markers driven by real DSP levels
+    var smoothL by remember { mutableFloatStateOf(0f) }
+    var smoothR by remember { mutableFloatStateOf(0f) }
+    var peakHoldL by remember { mutableFloatStateOf(0f) }
+    var peakHoldR by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(snapshot, isPlaying, reducedMotion) {
+        val targetL = if (isPlaying) snapshot.leftRms else 0f
+        val targetR = if (isPlaying) snapshot.rightRms else 0f
+        val coeffL = if (reducedMotion) 1f else if (targetL > smoothL) 0.48f else 0.16f
+        val coeffR = if (reducedMotion) 1f else if (targetR > smoothR) 0.48f else 0.16f
+        smoothL += (targetL - smoothL) * coeffL
+        smoothR += (targetR - smoothR) * coeffR
+
+        val pkL = if (isPlaying) snapshot.leftPeak else 0f
+        val pkR = if (isPlaying) snapshot.rightPeak else 0f
+        peakHoldL = if (pkL >= peakHoldL) pkL else max(0f, peakHoldL - 0.018f)
+        peakHoldR = if (pkR >= peakHoldR) pkR else max(0f, peakHoldR - 0.018f)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         SectionHeader(
             title = "Audio Visualizer",
-            subtitle = if (isPlaying) "Live post-DSP signal · $formatInfo" else "Standby (pauses automatically in background)"
+            subtitle = if (isPlaying) "Real post-DSP signal · $formatInfo" else "Standby (paused to save battery)"
         )
 
         // Mode switcher
@@ -90,21 +125,38 @@ fun VisualizerScreen(
             }
         }
 
-        // Main visualizer bay
-        Box(
+        // Main visualizer bay (side-by-side stereo VU when width permits!)
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color(0xFF0E100E))
                 .border(1.5.dp, palette.border, RoundedCornerShape(12.dp))
-                .padding(14.dp)
+                .padding(12.dp)
         ) {
+            val sideBySide = maxWidth >= 460.dp
             when (mode) {
-                VisualizerMode.VU -> AnalogVuPair(
-                    left = if (isPlaying) snapshot.leftRms else 0f,
-                    right = if (isPlaying) snapshot.rightRms else 0f
-                )
+                VisualizerMode.VU -> {
+                    if (sideBySide) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AnalogVuMeter("CH L", smoothL, peakHoldL, Modifier.weight(1f).height(190.dp))
+                            AnalogVuMeter("CH R", smoothR, peakHoldR, Modifier.weight(1f).height(190.dp))
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            AnalogVuMeter("CH L", smoothL, peakHoldL, Modifier.fillMaxWidth().height(155.dp))
+                            AnalogVuMeter("CH R", smoothR, peakHoldR, Modifier.fillMaxWidth().height(155.dp))
+                        }
+                    }
+                }
                 VisualizerMode.SPECTRUM -> SpectrumCanvas(
                     bands = snapshot.bands,
                     accent = palette.accent,
@@ -125,6 +177,7 @@ fun VisualizerScreen(
             }
         }
 
+        // Real RMS & Peak dB Readout Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -134,70 +187,79 @@ fun VisualizerScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "L RMS: ${(snapshot.leftRms * 100).toInt()}%  PEAK: ${(snapshot.leftPeak * 100).toInt()}%",
-                color = palette.textMuted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp
-            )
-            Text(
-                text = "R RMS: ${(snapshot.rightRms * 100).toInt()}%  PEAK: ${(snapshot.rightPeak * 100).toInt()}%",
-                color = palette.textMuted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp
-            )
+            Column {
+                Text("LEFT RMS ${toDbLabel(smoothL)}", color = palette.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("PEAK HOLD ${toDbLabel(peakHoldL)}", color = palette.accent, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text("RIGHT RMS ${toDbLabel(smoothR)}", color = palette.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("PEAK HOLD ${toDbLabel(peakHoldR)}", color = palette.accent, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            }
         }
     }
 }
 
 @Composable
-private fun AnalogVuPair(left: Float, right: Float) {
+private fun AnalogVuMeter(
+    label: String,
+    level: Float,
+    peakHold: Float,
+    modifier: Modifier = Modifier
+) {
     val palette = LocalRetroPalette.current
     Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.SpaceEvenly
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.lcdBackground)
+            .border(1.5.dp, palette.border, RoundedCornerShape(10.dp))
+            .padding(10.dp)
     ) {
-        listOf("CH L" to left, "CH R" to right).forEach { (label, level) ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(145.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(palette.lcdBackground)
-                    .border(1.5.dp, palette.border, RoundedCornerShape(10.dp))
-                    .padding(10.dp)
-            ) {
-                Text(label, color = palette.lcdText, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Black)
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cx = size.width * 0.5f
-                    val cy = size.height * 1.08f
-                    val radius = minOf(size.width * 0.44f, size.height * 0.92f)
-                    // Scale arc ticks
-                    for (i in 0..10) {
-                        val deg = 215f + i * 11f
-                        val rad = deg * PI / 180.0
-                        val r0 = radius * 0.85f
-                        val r1 = radius * 0.98f
-                        drawLine(
-                            color = if (i >= 8) palette.danger else palette.lcdText,
-                            start = Offset(cx + (cos(rad) * r0).toFloat(), cy + (sin(rad) * r0).toFloat()),
-                            end = Offset(cx + (cos(rad) * r1).toFloat(), cy + (sin(rad) * r1).toFloat()),
-                            strokeWidth = if (i % 2 == 0) 4f else 2f
-                        )
-                    }
-                    // Needle
-                    val needleDeg = 215f + (level.coerceIn(0f, 1f) * 1.45f).coerceIn(0f, 1f) * 110f
-                    val nRad = needleDeg * PI / 180.0
-                    drawLine(
-                        color = palette.lcdText,
-                        start = Offset(cx, cy),
-                        end = Offset(cx + (cos(nRad) * radius * 0.92f).toFloat(), cy + (sin(nRad) * radius * 0.92f).toFloat()),
-                        strokeWidth = 5f,
-                        cap = StrokeCap.Round
-                    )
-                    drawCircle(color = palette.lcdText, radius = 8f, center = Offset(cx, cy))
-                }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, color = palette.lcdText, fontFamily = FontFamily.Monospace, fontSize = 11.sp, fontWeight = FontWeight.Black)
+            Text("VU", color = palette.lcdMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width * 0.5f
+            val cy = size.height * 1.06f
+            val radius = minOf(size.width * 0.44f, size.height * 0.90f)
+
+            // Scale arc & overload zone
+            for (i in 0..12) {
+                val deg = 212f + i * (116f / 12f)
+                val rad = deg * PI / 180.0
+                val r0 = radius * 0.84f
+                val r1 = radius * 0.98f
+                drawLine(
+                    color = if (i >= 9) palette.danger else palette.lcdText,
+                    start = Offset(cx + (cos(rad) * r0).toFloat(), cy + (sin(rad) * r0).toFloat()),
+                    end = Offset(cx + (cos(rad) * r1).toFloat(), cy + (sin(rad) * r1).toFloat()),
+                    strokeWidth = if (i % 3 == 0) 4.2f else 2.2f
+                )
             }
+
+            // Peak-hold marker dot/tick
+            val peakDeg = 212f + (peakHold.coerceIn(0f, 1f) * 1.25f).coerceIn(0f, 1f) * 116f
+            val pRad = peakDeg * PI / 180.0
+            drawCircle(
+                color = if (peakHold > 0.82f) palette.danger else palette.accent,
+                radius = 5.5f,
+                center = Offset(cx + (cos(pRad) * radius * 0.90f).toFloat(), cy + (sin(pRad) * radius * 0.90f).toFloat())
+            )
+
+            // Main VU needle
+            val needleDeg = 212f + (level.coerceIn(0f, 1f) * 1.45f).coerceIn(0f, 1f) * 116f
+            val nRad = needleDeg * PI / 180.0
+            drawLine(
+                color = palette.lcdText,
+                start = Offset(cx, cy),
+                end = Offset(cx + (cos(nRad) * radius * 0.91f).toFloat(), cy + (sin(nRad) * radius * 0.91f).toFloat()),
+                strokeWidth = 5f,
+                cap = StrokeCap.Round
+            )
+            drawCircle(color = palette.lcdText, radius = 8.5f, center = Offset(cx, cy))
         }
     }
 }

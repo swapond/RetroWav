@@ -23,14 +23,32 @@ enum class HardwareTheme(val id: String, val displayName: String, val subtitle: 
     }
 }
 
+/**
+ * Visual-only listening room atmosphere themes.
+ * Strictly separated from actual audio DSP effects (never injects rain/room audio into music).
+ */
+enum class RoomAtmosphere(val id: String, val displayName: String, val subtitle: String) {
+    WARM_EVENING("warm_evening", "Warm Evening", "Tungsten lamp glow & walnut wood shelving"),
+    RAINY_WINDOW("rainy_window", "Rainy Window", "Soft evening window rain & amber deck light"),
+    VINTAGE_STUDY("vintage_study", "Vintage Study", "Bookshelf shadows & quiet desk lamp warmth"),
+    MIDNIGHT_LISTENING("midnight_listening", "Midnight Listening", "Deep charcoal stillness & soft meter glow"),
+    COZY_BEDROOM("cozy_bedroom", "Cozy Bedroom", "Mellow amber haze & warm dusk curtains");
+
+    companion object {
+        fun fromId(id: String): RoomAtmosphere =
+            entries.firstOrNull { it.id == id } ?: WARM_EVENING
+    }
+}
+
 enum class RepeatMode { OFF, ALL, ONE }
 
 enum class VisualizerMode { VU, SPECTRUM, WAVEFORM, LED }
 
-enum class LibrarySort { RECENT, TITLE, ARTIST }
+enum class LibrarySort { RECENT, TITLE, ARTIST, DURATION }
 
 /**
- * Full real-time multi-stage Retro Audio parameter vector.
+ * Full real-time multi-stage Retro Audio parameter vector including
+ * the 4 independent analog static noise layers.
  */
 @Serializable
 data class RetroParams(
@@ -58,10 +76,25 @@ data class RetroParams(
     val stereoWidth: Float = 100f,      // 0..200 (%) 0 = mono, 100 = natural, 200 = wide
     val ambience: Float = 0f,           // 0..100 (dreamy stereo room/plate tail)
 
-    // Noise Layers
-    val vinylCrackle: Float = 0f,       // 0..100
-    val tapeHiss: Float = 0f,           // 0..100
-    val noiseIntensity: Float = 100f    // 0..100 master noise multiplier
+    // 4 Independent Analog Static Noise Layers
+    val masterNoiseEnabled: Boolean = true,
+    val analogAtmosphere: Float = 32f,  // 0..100 master noise layer intensity (tasteful default)
+
+    val tapeHissEnabled: Boolean = true,
+    val tapeHiss: Float = 0f,           // 0..100 cassette hiss
+
+    val vinylCrackleEnabled: Boolean = true,
+    val vinylCrackle: Float = 0f,       // 0..100 fine surface crackle
+
+    val recordPopsEnabled: Boolean = true,
+    val recordPops: Float = 0f,         // 0..100 occasional soft transient pops
+
+    val analogHumEnabled: Boolean = false,
+    val analogHum: Float = 0f,          // 0..100 low-level equipment hum
+    val humFrequencyHz: Int = 60,       // 50 or 60 Hz mains profile
+
+    // Legacy alias retained for JSON backwards compatibility
+    val noiseIntensity: Float = 100f
 )
 
 data class RetroPreset(
@@ -80,7 +113,7 @@ data class DspSettings(
     val masterEnabled: Boolean = true,
     val abMode: AbMode = AbMode.B,
     val activePresetId: String = RetroPresets.DEFAULT_PRESET_ID,
-    val retroIntensity: Float = 50f,
+    val retroIntensity: Float = 45f,
     val params: RetroParams = RetroPresets.defaultPreset.params,
     val autoLevelMatch: Boolean = true
 )
@@ -88,7 +121,8 @@ data class DspSettings(
 data class ResolvedRetroParams(
     val params: RetroParams,
     val makeupGain: Float,
-    val retroEngaged: Boolean
+    val retroEngaged: Boolean,
+    val masterNoiseScale: Float
 )
 
 object RetroParamResolver {
@@ -103,6 +137,7 @@ object RetroParamResolver {
     /**
      * Scales target RetroParams smoothly between clean original audio (0%)
      * and full vintage transformation (100%) using logarithmic frequency curves.
+     * Noise intensity is strictly controlled and NEVER boosts music volume.
      */
     fun resolve(
         settings: DspSettings,
@@ -111,6 +146,13 @@ object RetroParamResolver {
         val t = (settings.retroIntensity / 100f).coerceIn(0f, 1f)
         val target = settings.params
         val engaged = settings.masterEnabled && settings.abMode == AbMode.B && t > 0.001f
+
+        val noiseScale = if (engaged && target.masterNoiseEnabled) {
+            (target.analogAtmosphere.coerceIn(0f, 100f) / 100f) *
+                (target.noiseIntensity.coerceIn(0f, 100f) / 100f)
+        } else {
+            0f
+        }
 
         val effective = RetroParams(
             highPassHz = logLerp(20f, target.highPassHz.coerceIn(20f, 1200f), t),
@@ -135,11 +177,23 @@ object RetroParamResolver {
                 lerp(100f, target.stereoWidth.coerceIn(0f, 200f), t)
             },
             ambience = lerp(0f, target.ambience.coerceIn(0f, 100f), t),
-            vinylCrackle = lerp(0f, target.vinylCrackle.coerceIn(0f, 100f), t),
-            tapeHiss = lerp(0f, target.tapeHiss.coerceIn(0f, 100f), t),
+
+            // Noise layers remain gated by individual ON/OFF switches + master Analog Atmosphere
+            masterNoiseEnabled = target.masterNoiseEnabled,
+            analogAtmosphere = target.analogAtmosphere.coerceIn(0f, 100f),
+            tapeHissEnabled = target.tapeHissEnabled,
+            tapeHiss = if (target.tapeHissEnabled) target.tapeHiss.coerceIn(0f, 100f) else 0f,
+            vinylCrackleEnabled = target.vinylCrackleEnabled,
+            vinylCrackle = if (target.vinylCrackleEnabled) target.vinylCrackle.coerceIn(0f, 100f) else 0f,
+            recordPopsEnabled = target.recordPopsEnabled,
+            recordPops = if (target.recordPopsEnabled) target.recordPops.coerceIn(0f, 100f) else 0f,
+            analogHumEnabled = target.analogHumEnabled,
+            analogHum = if (target.analogHumEnabled) target.analogHum.coerceIn(0f, 100f) else 0f,
+            humFrequencyHz = if (target.humFrequencyHz == 50) 50 else 60,
             noiseIntensity = target.noiseIntensity.coerceIn(0f, 100f)
         )
 
+        // Makeup gain depends ONLY on music EQ/compression — never on noise level
         val dynamicMakeupDb = if (makeupDbAtFull > 0f) {
             makeupDbAtFull * t
         } else {
@@ -155,7 +209,8 @@ object RetroParamResolver {
         return ResolvedRetroParams(
             params = effective,
             makeupGain = makeupGain,
-            retroEngaged = engaged
+            retroEngaged = engaged,
+            masterNoiseScale = noiseScale
         )
     }
 }

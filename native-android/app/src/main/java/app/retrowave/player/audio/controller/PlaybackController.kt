@@ -17,6 +17,7 @@ import app.retrowave.player.audio.dsp.RepeatMode
 import app.retrowave.player.audio.dsp.RetroParams
 import app.retrowave.player.audio.dsp.RetroPreset
 import app.retrowave.player.audio.dsp.RetroPresets
+import app.retrowave.player.audio.dsp.RoomAtmosphere
 import app.retrowave.player.audio.dsp.VisualizerMode
 import app.retrowave.player.audio.service.DspEngineBridge
 import app.retrowave.player.audio.service.RetroPlaybackService
@@ -64,7 +65,11 @@ data class PlaybackUiState(
     val errorMessage: String? = null,
     val infoBanner: String? = null,
     val isScanning: Boolean = false,
-    val activeFormatInfo: String = "Standby"
+    val activeFormatInfo: String = "Not available",
+    val engineStateLabel: String = "IDLE",
+    val audioSessionId: Int = 0,
+    val serviceRunning: Boolean = false,
+    val activeEffectsSummary: String = "Bypassed"
 )
 
 /**
@@ -253,7 +258,11 @@ class PlaybackController(private val appContext: Context) {
                 repeatMode = repeat,
                 shuffleEnabled = mc.shuffleModeEnabled,
                 playbackSpeed = mc.playbackParameters.speed,
-                activeFormatInfo = DspEngineBridge.getFormatInfo()
+                activeFormatInfo = DspEngineBridge.getFormatInfo(),
+                engineStateLabel = DspEngineBridge.getEngineStateLabel(),
+                audioSessionId = DspEngineBridge.getAudioSessionId(),
+                serviceRunning = DspEngineBridge.isServiceRunning(),
+                activeEffectsSummary = DspEngineBridge.getActiveEffectsSummary()
             )
         }
     }
@@ -271,7 +280,11 @@ class PlaybackController(private val appContext: Context) {
                         it.copy(
                             positionMs = pos,
                             durationMs = dur,
-                            activeFormatInfo = DspEngineBridge.getFormatInfo()
+                            activeFormatInfo = DspEngineBridge.getFormatInfo(),
+                            engineStateLabel = DspEngineBridge.getEngineStateLabel(),
+                            audioSessionId = DspEngineBridge.getAudioSessionId(),
+                            serviceRunning = DspEngineBridge.isServiceRunning(),
+                            activeEffectsSummary = DspEngineBridge.getActiveEffectsSummary()
                         )
                     }
                     if (++tick % 10 == 0) {
@@ -509,8 +522,8 @@ class PlaybackController(private val appContext: Context) {
     fun resetActivePreset() {
         val current = preferences.value.dsp
         val preset = RetroPresets.findById(current.activePresetId, customPresets.value) ?: RetroPresets.defaultPreset
-        updateDsp { it.copy(params = preset.params, retroIntensity = 50f, masterEnabled = true, abMode = AbMode.B) }
-        showInfo("Reset ${preset.shortName} to defaults.")
+        updateDsp { it.copy(params = preset.params, retroIntensity = 45f, masterEnabled = true, abMode = AbMode.B) }
+        showInfo("Reset ${preset.shortName} to defaults (45%).")
     }
 
     fun saveCustomPreset(name: String) {
@@ -532,6 +545,15 @@ class PlaybackController(private val appContext: Context) {
         }
     }
 
+    fun renameCustomPreset(id: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        scope.launch {
+            db.customPresetDao().renameById(id, trimmed)
+            showInfo("Renamed preset to \"$trimmed\".")
+        }
+    }
+
     fun deleteCustomPreset(id: String) {
         scope.launch { db.customPresetDao().deleteById(id) }
     }
@@ -540,6 +562,20 @@ class PlaybackController(private val appContext: Context) {
 
     fun setTheme(theme: HardwareTheme) {
         scope.launch { prefsRepo.saveTheme(theme) }
+    }
+
+    fun setRoomAtmosphere(atmosphere: RoomAtmosphere) {
+        scope.launch { prefsRepo.saveRoomAtmosphere(atmosphere) }
+    }
+
+    fun setRoomAnimations(enabled: Boolean) {
+        scope.launch { prefsRepo.saveRoomAnimations(enabled) }
+    }
+
+    fun toggleMasterNoise() {
+        updateDsp {
+            it.copy(params = it.params.copy(masterNoiseEnabled = !it.params.masterNoiseEnabled))
+        }
     }
 
     fun cycleRepeatMode() {
@@ -568,6 +604,10 @@ class PlaybackController(private val appContext: Context) {
 
     fun setHaptics(enabled: Boolean) {
         scope.launch { prefsRepo.saveHaptics(enabled) }
+    }
+
+    fun setReducedMotion(enabled: Boolean) {
+        scope.launch { prefsRepo.saveReducedMotion(enabled) }
     }
 
     fun setVisualizerMode(mode: VisualizerMode) {
